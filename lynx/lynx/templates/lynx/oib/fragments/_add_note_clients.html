@@ -11,7 +11,16 @@
             <div class="col-2">
               {% if formsets.client_formset.can_delete %}
                 {{ f.DELETE }}
-                <button type="button" onclick="removeFormRow(this)">Remove</button>
+                <button 
+                  type="button" 
+                  class="remove-client-btn" 
+                  aria-hidden="true"
+                  style="display: none;"
+                  onclick="removeFormRow(this)"
+                  aria-label="Remove client"
+                >
+                  Remove
+                </button>
               {% endif %}
             </div>
           </div>
@@ -23,11 +32,98 @@
           <div class="col-2">
             {% if formsets.client_formset.can_delete %}
               {{ formsets.client_formset.empty_form.DELETE }}
-              <button type="button" onclick="removeFormRow(this)">Remove</button>
+              <button 
+                type="button" 
+                class="remove-client-btn"
+                aria-hidden="true"
+                style="display: none;"
+                onclick="removeFormRow(this)"
+                aria-label="Remove client"
+              >
+                Remove
+              </button>
             {% endif %}
           </div>
         </div>
       </div>
-      <button type="button" id="add-client-btn" onclick="addFormSetInstance('{{ formsets.client_formset.prefix }}')">Add client</button>
+      <div>
+        <button type="button" id="add-client-btn" onclick="addFormSetInstance('{{ formsets.client_formset.prefix }}')">Add client</button>
+        <button type="button" id="edit-client-list-btn" onclick="toggleEditClientList()">Edit client list</button>
+      </div>
     </div>
   </div>
+
+<script>
+function toggleEditClientList() {
+  const removeButtons = document.querySelectorAll('.remove-client-btn');
+  const allHidden = Array.from(removeButtons).every(btn => btn.style.display === 'none');
+  
+  removeButtons.forEach((btn) => {
+    if (allHidden) {
+      btn.style.display = 'block';
+      btn.setAttribute('aria-hidden', 'false');
+    } else {
+      btn.style.display = 'none';
+      btn.setAttribute('aria-hidden', 'true');
+    }
+  });
+  
+  // Focus on the first visible remove button if we're entering edit mode
+  if (allHidden && removeButtons.length > 0) {
+    removeButtons[0].focus();
+  }
+}
+
+function updateRemoveButtonLabel(selectElement) {
+  // Find the parent row and the corresponding remove button
+  const row = selectElement.closest('.contact-role-row');
+  if (!row) return;
+  
+  const removeButton = row.querySelector('.remove-client-btn');
+  if (!removeButton) return;
+  
+  const selectedText = selectElement.options[selectElement.selectedIndex]?.text || 'client';
+  removeButton.setAttribute('aria-label', `Remove ${selectedText}`);
+  removeButton.textContent = `Remove ${selectedText}`;
+}
+
+// Update aria-labels when client selection changes
+document.addEventListener('change', function(e) {
+  if (e.target.name && e.target.name.includes('client') && e.target instanceof HTMLSelectElement) {
+    updateRemoveButtonLabel(e.target);
+  }
+});
+
+// Initialize labels on page load and for dynamically added forms
+function initializeRemoveButtonLabels() {
+  // Find all rows and get the select element in each one
+  const rows = document.querySelectorAll('.contact-role-row');
+  rows.forEach(row => {
+    // Look for select elements in this row (there should be exactly one)
+    const selectElement = row.querySelector('select');
+    if (selectElement && selectElement.name.includes('client')) {
+      updateRemoveButtonLabel(selectElement);
+    }
+  });
+}
+
+// Initialize on page load
+window.addEventListener('DOMContentLoaded', function() {
+  initializeRemoveButtonLabels();
+  
+  // Watch for dynamically added forms (when user clicks "Add client")
+  const formsetId = '{{ formsets.client_formset.prefix }}_formset';
+  const formsetContainer = document.getElementById(formsetId);
+  
+  if (formsetContainer) {
+    const observer = new MutationObserver(function() {
+      initializeRemoveButtonLabels();
+    });
+    
+    observer.observe(formsetContainer, {
+      childList: true,
+      subtree: true
+    });
+  }
+});
+</script>
