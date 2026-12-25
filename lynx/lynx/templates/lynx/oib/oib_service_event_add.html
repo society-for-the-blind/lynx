@@ -3,54 +3,7 @@
 
 {% block javascript %}
 <script>
-function prefix_to_select_classes() {
-    return { 'client': 'client-select',
-             'user_role': 'instructor-select'
-            };
-}
-
-function updateSelectOptions(select_class) {
-    const selects = Array.from( document.getElementsByClassName(select_class) );
-    const selectedValues =
-        selects
-        .map(sel => sel.value)
-        .filter(val => val !== "");
-
-    selects.forEach(select => {
-        Array.from(select.options).forEach(option => {
-            if (option.value === "") {
-                option.disabled = false; // Always allow the empty option
-            } else if (selectedValues.includes(option.value) && select.value !== option.value) {
-                option.disabled = true;
-            } else {
-                option.disabled = false;
-            }
-        });
-    });
-}
-
-function updateSelectOptionsBasedOnSelectClass(selectElement) {
-    Object.values(prefix_to_select_classes()).forEach(
-        (class_name) => {
-            if (selectElement.classList.contains(class_name)) {
-                updateSelectOptions(class_name);
-            }
-        }
-    );
-}
-
-// Exclude names once a clients/instructor selection has been made
-// (i.e., dropdown selected and then navigated away)
-document.addEventListener('change', function(event) {
-  updateSelectOptionsBasedOnSelectClass( event.target );
-});
-
-document.addEventListener('DOMContentLoaded', function() {
-    Object.values(prefix_to_select_classes()).forEach(
-        (class_name) => updateSelectOptions(class_name)
-    );
-});
-
+// Formset management for instructors (user_role)
 function addFormSetInstance(prefix) {
     const totalForms = document.getElementById('id_' + prefix + '-TOTAL_FORMS');
     const formIdx = totalForms.value;
@@ -59,9 +12,8 @@ function addFormSetInstance(prefix) {
     wrapper.innerHTML = newFormHtml;
     document.getElementById(prefix + '_formset').appendChild(wrapper);
     totalForms.value = parseInt(formIdx) + 1;
-    updateSelectOptions( prefix_to_select_classes()[prefix] );
 
-    // Focus on the newly added dropdown
+    // Focus on the newly added field
     const newSelect = wrapper.querySelector('select');
     if (newSelect) {
       newSelect.focus();
@@ -71,35 +23,37 @@ function addFormSetInstance(prefix) {
 function removeFormRow(btn) {
     const row = btn.closest('.row');
     const firstRowSelect = row.querySelector('select');
-    // `user_role` rows have two <select>s, but we only need to clear the first one,
-    // because only the names have to be unique.
-    firstRowSelect.value = "";
+    if (firstRowSelect) {
+      firstRowSelect.value = "";
+    }
     const delInput = row.querySelector('input[type="checkbox"][name$="-DELETE"]');
     if (delInput) { delInput.checked = true; }
     row.style.display = 'none';
-    updateSelectOptionsBasedOnSelectClass( firstRowSelect );
 }
-</script>
-<script>
-  document.addEventListener('DOMContentLoaded', function () {
+
+// Plan type toggle for in-home vs group notes
+document.addEventListener('DOMContentLoaded', function () {
     function toggleInHomeUI(plan_type_selector) {
-      const add_client_button = document.getElementById('add-client-btn');
-      const client_selector = document.getElementById('id_client-0-client')
-      if (!add_client_button || !plan_type_selector) return;
-      add_client_button.style.display = (plan_type_selector.value === '1') ? 'none' : '';
+      const client_search_container = document.querySelector('.client-search-container');
+      if (!client_search_container || !plan_type_selector) return;
+      client_search_container.style.display = (plan_type_selector.value === '1') ? 'none' : '';
     }
     const plan_type_selector = document.getElementById('id_plan_type');
-    toggleInHomeUI(plan_type_selector);
-    if (plan_type_selector) plan_type_selector.addEventListener('change', toggleInHomeUI);
+    if (plan_type_selector) {
+      toggleInHomeUI(plan_type_selector);
+      plan_type_selector.addEventListener('change', toggleInHomeUI);
+    }
 
-    // Defensive: if any client selects end up disabled by other code, re-enable them before submit
+    // Defensive: re-enable all form fields before submit in case any were disabled
     const form = document.querySelector('form');
     if (form) {
       form.addEventListener('submit', function () {
-        document.querySelectorAll('.client-select').forEach(function (el) { el.disabled = false; });
+        document.querySelectorAll('input, select, textarea').forEach(function (el) { 
+          el.disabled = false; 
+        });
       });
     }
-  });
+});
 </script>
 <script src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.7/dist/htmx.min.js"></script>
 <script>

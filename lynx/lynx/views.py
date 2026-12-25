@@ -597,6 +597,32 @@ def contact_search(request):
     return render(request, 'lynx/contact/contact_search.html', context)
 
 @login_required
+def oib_client_search(request):
+    """HTMX endpoint for searching active clients by name/ID.
+    Returns HTML list items for autocomplete display."""
+    query = request.GET.get('q', '').strip()
+    
+    if not query or len(query) < 2:
+        return HttpResponse('')
+    
+    # Search active clients by first name, last name, or ID
+    clients = lm.Contact.objects.filter(active=1).annotate(
+        full_name=ddmf.Concat('first_name', ddm.Value(' '), 'last_name')
+    ).filter(
+        ddm.Q(full_name__icontains=query) |
+        ddm.Q(first_name__icontains=query) |
+        ddm.Q(last_name__icontains=query) |
+        ddm.Q(id__icontains=query)
+    ).order_by(
+        ddmf.Lower('last_name'), 
+        ddmf.Lower('first_name')
+    )[:20]  # Limit to 20 results
+    
+    return render(request, 'lynx/oib/fragments/_client_search_results.html', {
+        'clients': clients
+    })
+
+@login_required
 def progress_result_view(request):
     if request.GET.get('selMonth') and request.GET.get('selYear'):
         MONTHS = {"January": 1, "February": 2, "March": 3, "April": 4, "May": 5, "June": 6, "July": 7,

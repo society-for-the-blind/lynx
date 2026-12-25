@@ -147,5 +147,7 @@ urlpatterns = [
 
     # HTMX endpoint for dynamically loading active OIB clients in a select field
     path('htmx/oib-service-events/active-oib-clients', views.active_oib_clients, name='active_oib_clients'),
+    # HTMX endpoint for searching active clients by name/ID
+    path('htmx/oib/client-search', views.oib_client_search, name='oib_client_search'),
     # ===================================================================== }}-
 ]

@@ -1,0 +1,20 @@
+{% if clients %}
+  <ul class="client-search-results" role="listbox">
+    {% for client in clients %}
+      <li role="option" class="client-search-result-item">
+        <button 
+          type="button" 
+          class="client-search-result-btn"
+          onclick="addClientToSelection({{ client.id }}, '{{ client.last_name|escapejs }}, {{ client.first_name|escapejs }}{% if client.middle_name %} {{ client.middle_name|escapejs }}{% endif %}')"
+          aria-label="Add {{ client.last_name }}, {{ client.first_name }}{% if client.middle_name %} {{ client.middle_name }}{% endif %} to selection"
+        >
+          {{ client.last_name }}, {{ client.first_name }}{% if client.middle_name %} {{ client.middle_name }}{% endif %}
+        </button>
+      </li>
+    {% endfor %}
+  </ul>
+{% else %}
+  <div class="client-search-no-results" role="status" aria-live="polite">
+    No active clients found
+  </div>
+{% endif %}

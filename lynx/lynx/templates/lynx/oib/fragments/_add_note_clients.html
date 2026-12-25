@@ -2,128 +2,372 @@
 
 <div style="display:{{ show_client_toggle }};">
     <h2>Clients</h2>
-    {{ formsets.client_formset.management_form }}
-    <div>
-      <div id="{{ formsets.client_formset.prefix }}_formset">
-        {% for f in formsets.client_formset %}
-          <div class="row contact-role-row">
-            <div class="col-6">{{ f.client|as_crispy_field }}</div>
-            <div class="col-2">
-              {% if formsets.client_formset.can_delete %}
-                {{ f.DELETE }}
+    
+    <!-- Search & Select Section -->
+    <fieldset>
+      <legend>Search for and add clients</legend>
+      
+      <div class="client-search-container">
+        <label for="client-search-input">Search for a client:</label>
+        <input 
+          type="text" 
+          id="client-search-input"
+          placeholder="Start typing a client name..."
+          autocomplete="off"
+          hx-get="{% url 'lynx:oib_client_search' %}"
+          hx-trigger="keyup changed delay:300ms"
+          hx-target="#client-search-results"
+          hx-select="ul, div"
+          hx-vals="js:{q: document.getElementById('client-search-input').value}"
+          aria-describedby="client-search-help"
+        >
+        <div id="client-search-help" style="font-size: 0.9em; margin-top: 0.25rem; color: #666;">
+          Type 2 or more characters to search
+        </div>
+      </div>
+      
+      <!-- Search Results (populated by HTMX) -->
+      <div id="client-search-results" aria-label="Search results" aria-live="polite" aria-atomic="true"></div>
+    </fieldset>
+
+    <!-- Selected Clients Section -->
+    <div class="selected-clients-section">
+      <h3>Selected Clients</h3>
+      
+      {% if formsets.client_formset %}
+        <ul id="selected-clients-list" class="selected-clients-list" aria-label="Clients selected for this note">
+          {% for f in formsets.client_formset %}
+            {% if f.client.value %}
+              <li class="selected-client-item" data-client-id="{{ f.client.value }}">
+                <span class="selected-client-name">{{ f.client.value|dictsort:"first_name"|first }}</span>
                 <button 
                   type="button" 
-                  class="remove-client-btn" 
-                  aria-hidden="true"
-                  style="display: none;"
-                  onclick="removeFormRow(this)"
-                  aria-label="Remove client"
+                  class="remove-selected-client-btn"
+                  onclick="removeSelectedClient(this, '{{ f.client.value }}')"
+                  aria-label="Remove selected client"
                 >
                   Remove
                 </button>
-              {% endif %}
-            </div>
-          </div>
-        {% endfor %}
-      </div>
-      <div id="{{ formsets.client_formset.prefix }}_form" style="display:none;">
-        <div class="row contact-role-row">
-          <div class="col-6">{{ formsets.client_formset.empty_form.client|as_crispy_field }}</div>
+              </li>
+            {% endif %}
+          {% endfor %}
+        </ul>
+        {% if formsets.client_formset|default:'' %}
+          <p id="no-clients-msg" {% if formsets.client_formset|length > 0 %}style="display:none;"{% endif %}>
+            No clients selected yet
+          </p>
+        {% endif %}
+      {% else %}
+        <p id="no-clients-msg">No clients selected yet</p>
+      {% endif %}
+    </div>
+
+    <!-- Hidden Formset (for form submission) -->
+    {{ formsets.client_formset.management_form }}
+    <div id="{{ formsets.client_formset.prefix }}_formset" style="display:none;">
+      {% for f in formsets.client_formset %}
+        <div class="row contact-role-row formset-row-hidden">
+          <div class="col-6">{{ f.client }}</div>
           <div class="col-2">
             {% if formsets.client_formset.can_delete %}
-              {{ formsets.client_formset.empty_form.DELETE }}
-              <button 
-                type="button" 
-                class="remove-client-btn"
-                aria-hidden="true"
-                style="display: none;"
-                onclick="removeFormRow(this)"
-                aria-label="Remove client"
-              >
-                Remove
-              </button>
+              {{ f.DELETE }}
             {% endif %}
           </div>
         </div>
-      </div>
-      <div>
-        <button type="button" id="add-client-btn" onclick="addFormSetInstance('{{ formsets.client_formset.prefix }}')">Add client</button>
-        <button type="button" id="edit-client-list-btn" onclick="toggleEditClientList()">Edit client list</button>
+      {% endfor %}
+    </div>
+    
+    <!-- Empty form template for new clients -->
+    <div id="{{ formsets.client_formset.prefix }}_form" style="display:none;">
+      <div class="row contact-role-row formset-row-hidden">
+        <div class="col-6">{{ formsets.client_formset.empty_form.client }}</div>
+        <div class="col-2">
+          {% if formsets.client_formset.can_delete %}
+            {{ formsets.client_formset.empty_form.DELETE }}
+          {% endif %}
+        </div>
       </div>
     </div>
   </div>
 
 <script>
-function toggleEditClientList() {
-  const removeButtons = document.querySelectorAll('.remove-client-btn');
-  const allHidden = Array.from(removeButtons).every(btn => btn.style.display === 'none');
-  
-  removeButtons.forEach((btn) => {
-    if (allHidden) {
-      btn.style.display = 'block';
-      btn.setAttribute('aria-hidden', 'false');
-    } else {
-      btn.style.display = 'none';
-      btn.setAttribute('aria-hidden', 'true');
+// Track selected client IDs to prevent duplicates
+const selectedClientIds = new Set();
+
+// Initialize with existing selected clients
+document.addEventListener('DOMContentLoaded', function() {
+  const listItems = document.querySelectorAll('.selected-client-item');
+  listItems.forEach(item => {
+    const clientId = item.getAttribute('data-client-id');
+    if (clientId) {
+      selectedClientIds.add(clientId);
     }
   });
-  
-  // Focus on the first visible remove button if we're entering edit mode
-  if (allHidden && removeButtons.length > 0) {
-    removeButtons[0].focus();
-  }
-}
-
-function updateRemoveButtonLabel(selectElement) {
-  // Find the parent row and the corresponding remove button
-  const row = selectElement.closest('.contact-role-row');
-  if (!row) return;
-  
-  const removeButton = row.querySelector('.remove-client-btn');
-  if (!removeButton) return;
-  
-  const selectedText = selectElement.options[selectElement.selectedIndex]?.text || 'client';
-  removeButton.setAttribute('aria-label', `Remove ${selectedText}`);
-  removeButton.textContent = `Remove ${selectedText}`;
-}
-
-// Update aria-labels when client selection changes
-document.addEventListener('change', function(e) {
-  if (e.target.name && e.target.name.includes('client') && e.target instanceof HTMLSelectElement) {
-    updateRemoveButtonLabel(e.target);
-  }
+  updateNoClientsMessage();
 });
 
-// Initialize labels on page load and for dynamically added forms
-function initializeRemoveButtonLabels() {
-  // Find all rows and get the select element in each one
-  const rows = document.querySelectorAll('.contact-role-row');
-  rows.forEach(row => {
-    // Look for select elements in this row (there should be exactly one)
-    const selectElement = row.querySelector('select');
-    if (selectElement && selectElement.name.includes('client')) {
-      updateRemoveButtonLabel(selectElement);
-    }
-  });
-}
+function addClientToSelection(clientId, clientName) {
+  // Prevent duplicates
+  if (selectedClientIds.has(String(clientId))) {
+    alert('This client is already selected.');
+    return;
+  }
 
-// Initialize on page load
-window.addEventListener('DOMContentLoaded', function() {
-  initializeRemoveButtonLabels();
+  selectedClientIds.add(String(clientId));
+
+  // Add to visible list
+  const listItem = document.createElement('li');
+  listItem.className = 'selected-client-item';
+  listItem.setAttribute('data-client-id', clientId);
+  listItem.innerHTML = `
+    <span class="selected-client-name">${escapeHtml(clientName)}</span>
+    <button 
+      type="button" 
+      class="remove-selected-client-btn"
+      onclick="removeSelectedClient(this, '${clientId}')"
+      aria-label="Remove ${escapeHtml(clientName)}"
+    >
+      Remove
+    </button>
+  `;
   
-  // Watch for dynamically added forms (when user clicks "Add client")
-  const formsetId = '{{ formsets.client_formset.prefix }}_formset';
-  const formsetContainer = document.getElementById(formsetId);
-  
-  if (formsetContainer) {
-    const observer = new MutationObserver(function() {
-      initializeRemoveButtonLabels();
-    });
+  const list = document.getElementById('selected-clients-list');
+  if (!list) {
+    // Create the list if it doesn't exist
+    const container = document.querySelector('.selected-clients-section');
+    const newList = document.createElement('ul');
+    newList.id = 'selected-clients-list';
+    newList.className = 'selected-clients-list';
+    newList.setAttribute('aria-label', 'Clients selected for this note');
+    newList.appendChild(listItem);
     
-    observer.observe(formsetContainer, {
-      childList: true,
-      subtree: true
-    });
+    // Remove "No clients selected" message
+    const noClientsMsg = document.getElementById('no-clients-msg');
+    if (noClientsMsg) noClientsMsg.style.display = 'none';
+    
+    // Insert before the hidden formset
+    const formsetDiv = document.getElementById('{{ formsets.client_formset.prefix }}_formset');
+    formsetDiv.parentNode.insertBefore(newList, formsetDiv);
+  } else {
+    list.appendChild(listItem);
   }
-});
+
+  // Clear search input
+  document.getElementById('client-search-input').value = '';
+  document.getElementById('client-search-results').innerHTML = '';
+  
+  // Add to hidden formset
+  addClientFormRow('{{ formsets.client_formset.prefix }}', clientId);
+  
+  updateNoClientsMessage();
+}
+
+function removeSelectedClient(btn, clientId) {
+  const item = btn.closest('.selected-client-item');
+  if (item) {
+    item.remove();
+  }
+  
+  selectedClientIds.delete(String(clientId));
+  
+  // Mark as deleted in formset
+  const formsetRows = document.querySelectorAll('.formset-row-hidden');
+  formsetRows.forEach(row => {
+    const selectField = row.querySelector('select');
+    if (selectField && selectField.value === String(clientId)) {
+      selectField.value = '';
+      const deleteCheckbox = row.querySelector('input[type="checkbox"][name$="-DELETE"]');
+      if (deleteCheckbox) {
+        deleteCheckbox.checked = true;
+      }
+      row.style.display = 'none';
+    }
+  });
+  
+  updateNoClientsMessage();
+}
+
+function updateNoClientsMessage() {
+  const list = document.getElementById('selected-clients-list');
+  const noClientsMsg = document.getElementById('no-clients-msg');
+  
+  if (list && list.children.length > 0) {
+    if (noClientsMsg) noClientsMsg.style.display = 'none';
+  } else {
+    if (noClientsMsg) noClientsMsg.style.display = 'block';
+  }
+}
+
+function addClientFormRow(prefix, clientId) {
+  const totalForms = document.getElementById('id_' + prefix + '-TOTAL_FORMS');
+  const formIdx = totalForms.value;
+  const newFormHtml = document.getElementById(prefix + '_form').innerHTML.replace(/__prefix__/g, formIdx);
+  const wrapper = document.createElement('div');
+  wrapper.className = 'row contact-role-row formset-row-hidden';
+  wrapper.innerHTML = newFormHtml;
+  
+  // Set the select value
+  const selectField = wrapper.querySelector('select');
+  if (selectField) {
+    selectField.value = clientId;
+  }
+  
+  document.getElementById(prefix + '_formset').appendChild(wrapper);
+  totalForms.value = parseInt(formIdx) + 1;
+}
+
+function escapeHtml(text) {
+  const map = {
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#039;'
+  };
+  return text.replace(/[&<>"']/g, m => map[m]);
+}
 </script>
+
+<style>
+.client-search-container {
+  margin-bottom: 1.5rem;
+}
+
+.client-search-container label {
+  display: block;
+  font-weight: 500;
+  margin-bottom: 0.5rem;
+}
+
+#client-search-input {
+  width: 100%;
+  max-width: 400px;
+  padding: 0.5rem;
+  font-size: 1rem;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+}
+
+#client-search-input:focus {
+  outline: 2px solid #0066cc;
+  outline-offset: 2px;
+  border-color: #0066cc;
+}
+
+#client-search-results {
+  margin-top: 0.5rem;
+}
+
+.client-search-results {
+  list-style: none;
+  padding: 0;
+  margin: 0.5rem 0;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  background: #f9f9f9;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.client-search-result-item {
+  padding: 0;
+}
+
+.client-search-result-btn {
+  display: block;
+  width: 100%;
+  padding: 0.75rem;
+  text-align: left;
+  background: none;
+  border: none;
+  border-bottom: 1px solid #eee;
+  cursor: pointer;
+  font-size: 1rem;
+  transition: background-color 0.2s;
+}
+
+.client-search-result-btn:hover,
+.client-search-result-btn:focus {
+  background-color: #e0e7ff;
+  outline: 2px solid #0066cc;
+  outline-offset: -2px;
+}
+
+.client-search-result-item:last-child .client-search-result-btn {
+  border-bottom: none;
+}
+
+.client-search-no-results {
+  padding: 1rem;
+  color: #666;
+  font-style: italic;
+}
+
+.selected-clients-section {
+  margin-top: 2rem;
+  padding: 1rem;
+  background: #f5f5f5;
+  border-radius: 4px;
+}
+
+.selected-clients-section h3 {
+  margin-top: 0;
+}
+
+.selected-clients-list {
+  list-style: none;
+  padding: 0;
+  margin: 1rem 0;
+}
+
+.selected-client-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.75rem;
+  margin-bottom: 0.5rem;
+  background: white;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+}
+
+.selected-client-name {
+  font-weight: 500;
+}
+
+.remove-selected-client-btn {
+  padding: 0.5rem 1rem;
+  background-color: #dc3545;
+  color: white;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 0.9rem;
+  transition: background-color 0.2s;
+}
+
+.remove-selected-client-btn:hover,
+.remove-selected-client-btn:focus {
+  background-color: #c82333;
+  outline: 2px solid #0066cc;
+  outline-offset: 2px;
+}
+
+#no-clients-msg {
+  color: #666;
+  font-style: italic;
+  margin: 1rem 0;
+}
+
+fieldset {
+  border: 1px solid #ddd;
+  padding: 1rem;
+  border-radius: 4px;
+  margin-bottom: 1.5rem;
+}
+
+legend {
+  font-weight: 600;
+  padding: 0 0.5rem;
+}
+</style>
