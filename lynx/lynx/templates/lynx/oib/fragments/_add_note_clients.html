@@ -83,16 +83,23 @@ function updateRemoveButtonLabel(selectElement) {
   if (!removeButton) return;
   
   const selectedText = selectElement.options[selectElement.selectedIndex]?.text || 'client';
-  removeButton.setAttribute('aria-label', `Remove ${selectedText}`);
-  removeButton.textContent = `Remove ${selectedText}`;
+  const label = `Remove ${selectedText}`;
+  if (removeButton.getAttribute('aria-label') !== label) {
+    removeButton.setAttribute('aria-label', label);
+  }
+  if (removeButton.textContent !== label) {
+    removeButton.textContent = label;
+  }
 }
 
-// Update aria-labels when client selection changes
-document.addEventListener('change', function(e) {
+// Update aria-labels when client selection changes or HTMX populates options
+function handleClientSelectEvent(e) {
   if (e.target.name && e.target.name.includes('client') && e.target instanceof HTMLSelectElement) {
     updateRemoveButtonLabel(e.target);
   }
-});
+}
+document.addEventListener('change', handleClientSelectEvent);
+document.addEventListener('htmx:afterSwap', handleClientSelectEvent);
 
 // Initialize labels on page load and for dynamically added forms
 function initializeRemoveButtonLabels() {
@@ -121,8 +128,7 @@ window.addEventListener('DOMContentLoaded', function() {
     });
     
     observer.observe(formsetContainer, {
-      childList: true,
-      subtree: true
+      childList: true
     });
   }
 });
