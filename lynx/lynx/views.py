@@ -1971,7 +1971,9 @@ def oib_service_event_list(request, client_id=None):
                 bool((cd.get('keyword') or '').strip()),
             ])
             if any_filter:
-                qs = lm.OIBServiceEvent.objects.select_related(
+                qs = lm.OIBServiceEvent.objects.exclude(
+                    oib_service_delivery_type__oib_service_delivery_type__iexact='in-home'
+                ).select_related(
                     "oib_service_delivery_type",
                     "entered_by"
                 ).prefetch_related(
@@ -2033,6 +2035,7 @@ def oib_service_event_list(request, client_id=None):
             qs = (
                 lm.OIBServiceEvent.objects
                 .filter(contacts__id=client_id)
+                .exclude(oib_service_delivery_type__oib_service_delivery_type__iexact='in-home')
                 .select_related('oib_service_delivery_type', 'entered_by')
                 .prefetch_related('services', 'contacts', 'instructors')
                 .order_by('-date')

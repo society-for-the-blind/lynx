@@ -692,8 +692,10 @@ class OIBServiceEventFilterForm(forms.Form):
     #     label="Program"
     # )
     service_delivery_type = forms.ModelChoiceField(
-        # exclude the ROOT
-        queryset=lm.OIBServiceDeliveryType.objects.exclude(pk=0).order_by('oib_service_delivery_type'),
+        # exclude ROOT and in-home
+        queryset=lm.OIBServiceDeliveryType.objects.exclude(pk=0).exclude(
+            oib_service_delivery_type__iexact='in-home'
+        ).order_by('oib_service_delivery_type'),
         required=False,
         label="Plan type"
     )
