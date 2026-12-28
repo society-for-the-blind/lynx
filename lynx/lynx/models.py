@@ -1014,7 +1014,8 @@ class ContactBirthDateCache(models.Model):
 
     @classmethod
     def cache_updated(cls, contact):
-        client_birth_date = contact.intake_set.first().birth_date if contact.intake_set.exists() else '1900-01-01'
+        intake_birth_dates = list(contact.intake_set.values_list('birth_date', flat=True)[:1])
+        client_birth_date = intake_birth_dates[0] if intake_birth_dates else date(1900, 1, 1)
         birth_date_cache = cls.objects.filter(contact=contact).first()
         if birth_date_cache is None:
             # Create a new cache entry if it doesn't exist

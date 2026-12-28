@@ -11,6 +11,8 @@
   {% if not service_events %}
     <p>No {{ program }} service events found for this client.</p>
   {% else %}
+    {% url 'lynx:oib_service_events_per_client_per_program' client.id program as current_url %}
+    {% url 'lynx:oib_plan_list' client.id program as plan_list_url %}
     <!-- Verbose reverse-chronological listing -->
     <div class="oib-verbose-list">
       {% for ev in service_events %}
@@ -21,9 +23,9 @@
                 <strong>{{ ev.date }}</strong> — {{ ev.oib_service_delivery_type.oib_service_delivery_type }}
               </div>
               <div class="btn-group">
-                <a class="btn btn-sm btn-outline-primary" href="{% url 'lynx:oib_service_event_show' ev.id %}">View</a>
-                <a class="btn btn-sm btn-outline-primary" href="{% url 'lynx:oib_service_event_edit' ev.id %}">Edit</a>
-                <a class="btn btn-sm btn-outline-danger" href="{% url 'lynx:oib_service_event_delete' ev.id %}?next={% url 'lynx:oib_service_events_per_client_per_program' client.id program %}">Delete</a>
+                <a class="btn btn-sm btn-outline-primary" href="{{ ev.show_url }}">View</a>
+                <a class="btn btn-sm btn-outline-primary" href="{{ ev.edit_url }}">Edit</a>
+                <a class="btn btn-sm btn-outline-danger" href="{{ ev.delete_url }}?next={{ current_url }}">Delete</a>
               </div>
             </div>
 
@@ -41,13 +43,11 @@
             </p>
 
             <p class="mb-1"><strong>Instructors:</strong>
-              {% if ev.instructors.all %}
-                {% for inst in ev.instructors.all %}
-                  {{ inst.get_full_name|default:inst.username }}{% if not forloop.last %}, {% endif %}
-                {% endfor %}
-              {% else %}
+              {% for inst in ev.instructors.all %}
+                {{ inst.get_full_name|default:inst.username }}{% if not forloop.last %}, {% endif %}
+              {% empty %}
                 <em>None</em>
-              {% endif %}
+              {% endfor %}
             </p>
 
             <p class="mb-1"><strong>Entered by:</strong> {{ ev.entered_by.get_full_name|default:ev.entered_by.username }}</p>
@@ -63,11 +63,11 @@
             <p class="mb-1">
               <strong>Plan:</strong>
               {% if ev.plan_id %}
-                <a href="{% url 'lynx:oib_plan_show' client.id program ev.plan_id %}">
+                <a href="{{ ev.plan_url }}">
                   10/1/{{ ev.plan_grant_year }} - {{ ev.oib_service_delivery_type.oib_service_delivery_type }}
                 </a>
               {% else %}
-                <a href="{% url 'lynx:oib_plan_list' client.id program %}">
+                <a href="{{ plan_list_url }}">
                   Open plans for {{ program }}
                 </a>
               {% endif %}
@@ -75,15 +75,11 @@
 
             <p class="mb-1">
               <strong>Services:</strong>
-              {% with svc_list=ev.services.all %}
-                {% if svc_list %}
-                  {% for svc in svc_list %}
-                    {{ svc.long_name|default:svc.oib_service }}{% if not forloop.last %}, {% endif %}
-                  {% endfor %}
-                {% else %}
-                  <em>None</em>
-                {% endif %}
-              {% endwith %}
+              {% for svc in ev.services.all %}
+                {{ svc.long_name|default:svc.oib_service }}{% if not forloop.last %}, {% endif %}
+              {% empty %}
+                <em>None</em>
+              {% endfor %}
             </p>
           </div>
         </div>
@@ -118,9 +114,9 @@
               </div>
             </td>
             <td class="text-nowrap">
-              <a class="btn btn-sm btn-outline-primary" href="{% url 'lynx:oib_service_event_show' ev.id %}">View</a>
-              <a class="btn btn-sm btn-outline-secondary" href="{% url 'lynx:oib_service_event_edit' ev.id %}">Edit</a>
-              <a class="btn btn-sm btn-outline-danger" href="{% url 'lynx:oib_service_event_delete' ev.id %}?next={% url 'lynx:oib_service_events_per_client_per_program' client.id program %}">Delete</a>
+              <a class="btn btn-sm btn-outline-primary" href="{{ ev.show_url }}">View</a>
+              <a class="btn btn-sm btn-outline-secondary" href="{{ ev.edit_url }}">Edit</a>
+              <a class="btn btn-sm btn-outline-danger" href="{{ ev.delete_url }}?next={{ current_url }}">Delete</a>
             </td>
           </tr>
         {% endfor %}

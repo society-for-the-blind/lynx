@@ -11,6 +11,8 @@ import io
 import zipfile
 import os
 
+from simple_history.utils import bulk_update_with_history
+
 from .utils import oib_quarterly_reports as luo
 from .utils import oib_service_report    as lunos
 
@@ -2381,30 +2383,76 @@ def oib_service_event_form(request, oib_service_event_id=None, contact_id=None, 
 
         return render(request, template_path, context)
 
-def _get_plan_outcomes(contact_id, service_delivery_type_id, grant_year):
+def _get_plan_outcomes_bulk(contact_id, plan_keys):
     """
-    Returns: { OIBOutcomeType.id: OIBOutcomeChoice.id }
-    """
-    # preload all outcome types (IDs) so result always contains all keys
-    outcome_types = lm.OIBOutcomeType.objects.all()
-    outcome_type_ids = list(lm.OIBOutcomeType.objects.values_list('id', flat=True))
+    Fetch outcomes for all `(service_delivery_type_id, grant_year)` pairs of a
+    contact in 4 constant queries instead of 5 queries per plan.
 
-    # build defaults map from OIBOutcomeTypeChoice.default_choice == True
-    defaults = {}
-    default_choices_qs = (
+    Returns: { (service_delivery_type_id, grant_year): (otc_id_dict, outcome_types, outcome_type_choice_tuples) }
+    """
+    outcome_types = list(lm.OIBOutcomeType.objects.all())
+    defaults = dict(
         lm.OIBOutcomeTypeChoice.objects
         .filter(default_choice=True)
-        .select_related('oib_outcome_choice')
+        .values_list('oib_outcome_type_id', 'oib_outcome_choice_id')
     )
-    for otc in default_choices_qs:
-        ot_id = otc.oib_outcome_type_id
-        choice_obj = otc.oib_outcome_choice
-        defaults[ot_id] = choice_obj.id
+    outcome_choices_map = {o.id: o for o in lm.OIBOutcomeChoice.objects.all()}
 
-    # start seeding with defaults (ensure all types present)
-    otc_id_dict = {ot_id: defaults.get(ot_id, None) for ot_id in outcome_type_ids}
+    outcomes_qs = (
+        lm.OIBOutcome.objects
+        .filter(contact_id=contact_id)
+        .values_list(
+            'oib_service_delivery_type_id',
+            'grant_year',
+            'oib_outcome_type_choice__oib_outcome_type_id',
+            'oib_outcome_type_choice__oib_outcome_choice_id',
+        )
+        .order_by(
+            'oib_service_delivery_type_id',
+            'grant_year',
+            'oib_outcome_type_choice__oib_outcome_type_id',
+            '-created',
+        )
+    )
+    if connection.vendor == 'postgresql':
+        outcomes_qs = outcomes_qs.distinct(
+            'oib_service_delivery_type_id',
+            'grant_year',
+            'oib_outcome_type_choice__oib_outcome_type_id',
+        )
 
-    # fetch existing outcomes (newest first per type via ordering)
+    latest_by_plan = defaultdict(dict)
+    for sdt_id, gy, ot_id, choice_id in outcomes_qs:
+        plan_map = latest_by_plan[(sdt_id, gy)]
+        if ot_id not in plan_map:
+            plan_map[ot_id] = choice_id
+
+    results = {}
+    for key in plan_keys:
+        overrides = latest_by_plan.get(key, {})
+        otc_id_dict = {ot.id: overrides.get(ot.id, defaults.get(ot.id)) for ot in outcome_types}
+        outcome_type_choice_tuples = [
+            (ot.oib_outcome_type, outcome_choices_map.get(otc_id_dict.get(ot.id)))
+            for ot in outcome_types
+        ]
+        results[key] = (otc_id_dict, outcome_types, outcome_type_choice_tuples)
+
+    return results
+
+
+def _get_plan_outcomes(contact_id, service_delivery_type_id, grant_year):
+    """
+    Returns: (otc_id_dict, outcome_types, outcome_type_choice_tuples)
+    where otc_id_dict is { OIBOutcomeType.id: OIBOutcomeChoice.id }.
+    """
+    outcome_types = list(lm.OIBOutcomeType.objects.all())
+    defaults = dict(
+        lm.OIBOutcomeTypeChoice.objects
+        .filter(default_choice=True)
+        .values_list('oib_outcome_type_id', 'oib_outcome_choice_id')
+    )
+    otc_id_dict = {ot.id: defaults.get(ot.id, None) for ot in outcome_types}
+
     oib_outcome_qs = (
         lm.OIBOutcome.objects
         .filter(
@@ -2412,38 +2460,82 @@ def _get_plan_outcomes(contact_id, service_delivery_type_id, grant_year):
             oib_service_delivery_type_id=service_delivery_type_id,
             grant_year=grant_year,
         )
-        .select_related(
-            'oib_outcome_type_choice',
-            'oib_outcome_type_choice__oib_outcome_type',
-            'oib_outcome_type_choice__oib_outcome_choice'
+        .values_list(
+            'oib_outcome_type_choice__oib_outcome_type_id',
+            'oib_outcome_type_choice__oib_outcome_choice_id',
         )
         .order_by('oib_outcome_type_choice__oib_outcome_type_id', '-created')
     )
+    if connection.vendor == 'postgresql':
+        oib_outcome_qs = oib_outcome_qs.distinct('oib_outcome_type_choice__oib_outcome_type_id')
 
     seen = set()
-    for outcome in oib_outcome_qs:
-        type_id = outcome.oib_outcome_type_choice.oib_outcome_type_id
+    for type_id, choice_id in oib_outcome_qs:
         if type_id in seen:
-            continue  # already captured newest for this type
-        choice_obj = outcome.oib_outcome_type_choice.oib_outcome_choice
-        otc_id_dict[type_id] = choice_obj.id
+            continue
+        otc_id_dict[type_id] = choice_id
         seen.add(type_id)
 
     outcome_choices_map = {o.id: o for o in lm.OIBOutcomeChoice.objects.all()}
-    outcome_type_choice_tuples = []
-    for ot in outcome_types:
-        choice = outcome_choices_map.get(otc_id_dict.get(ot.id))
-        outcome_type_choice_tuples.append(( ot.oib_outcome_type, choice ))
+    outcome_type_choice_tuples = [
+        (ot.oib_outcome_type, outcome_choices_map.get(otc_id_dict.get(ot.id)))
+        for ot in outcome_types
+    ]
 
     return otc_id_dict, outcome_types, outcome_type_choice_tuples
+
+
+def _sync_client_program_names(client, birth_date_cache_updated):
+    """
+    Ensure OIBServiceEventContact.program_name is populated and up to date for `client`.
+
+    When `birth_date_cache_updated` is True (client birth date changed or cache was
+    newly created), recompute program_name for all of the client's service event
+    contacts in memory and persist only changed rows in a single bulk update.
+    Otherwise, only check rows with missing/empty program_name.
+    """
+    qs = (
+        lm.OIBServiceEventContact.objects
+        .filter(contact=client)
+        .select_related('oib_service_event')
+        .defer('oib_service_event__note')
+    )
+    if not birth_date_cache_updated:
+        qs = qs.filter(ddm.Q(program_name__isnull=True) | ddm.Q(program_name=''))
+
+    rows_to_check = list(qs)
+    if not rows_to_check:
+        return
+
+    dob = client.maybe_birth_date()
+    oib_programs = list(lm.Program.objects.filter(is_oib=True).order_by('pk'))
+
+    def _program_name_for_date(on_date):
+        if not dob:
+            return None
+        on_date = on_date or date.today()
+        age = on_date.year - dob.year - ((on_date.month, on_date.day) < (dob.month, dob.day))
+        for prog in oib_programs:
+            if (prog.min_age == -1 or prog.min_age <= age) and (prog.max_age == -1 or prog.max_age >= age):
+                return prog.program
+        return None
+
+    to_update = []
+    for sec in rows_to_check:
+        new_program_name = _program_name_for_date(sec.oib_service_event.date)
+        if sec.program_name != new_program_name:
+            sec.program_name = new_program_name
+            to_update.append(sec)
+
+    if to_update:
+        bulk_update_with_history(to_update, lm.OIBServiceEventContact, ['program_name'])
+
 
 @login_required
 def oib_plan_list(request, contact_id, program_name):
     client = lm.Contact.objects.get(id=contact_id)
     birth_date_cache_updated = lm.ContactBirthDateCache.cache_updated(client)
-    plans = _get_plans(client, birth_date_cache_updated, program_name=program_name)
-
-    # plans = [plan for plan in plans if plan['program'] == program_name]
+    plans = _get_plans(client, birth_date_cache_updated, program_name=program_name, defer_notes=True)
 
     return render(request, "lynx/oib/oib_plan_list.html", {
         "client": client,
@@ -2457,24 +2549,50 @@ def oib_service_events_per_client_per_program(request, contact_id, program):
     """
     Show a flat list of OIBServiceEvent rows for `contact_id` where the
     program (as determined by client age at event) == `program`.
-    Uses _get_plans() to rely on the same program-detection logic.
     """
     client = get_object_or_404(lm.Contact, pk=contact_id)
     birth_date_cache_updated = lm.ContactBirthDateCache.cache_updated(client)
-    plans = _get_plans(client, birth_date_cache_updated)
-    # collect events for the requested program
+    _sync_client_program_names(client, birth_date_cache_updated)
+
+    sec_qs = (
+        lm.OIBServiceEventContact.objects
+        .filter(contact=client, program_name=program)
+        .select_related(
+            'oib_service_event',
+            'oib_service_event__oib_service_delivery_type',
+            'oib_service_event__entered_by',
+        )
+        .prefetch_related(
+            ddm.Prefetch(
+                'oib_service_event__services',
+                queryset=lm.OIBService.objects.order_by('pk'),
+            ),
+            ddm.Prefetch(
+                'oib_service_event__instructors',
+                queryset=dca.User.objects.order_by('pk'),
+            ),
+        )
+        .order_by('-oib_service_event__date', '-oib_service_event__id')
+    )
+
+    plan_url_cache = {}
     events = []
-    for plan in plans:
-        if plan.get('program') == program:
-            # attach plan metadata to each event so template can link to the exact virtual plan
-            for ev in plan.get('service_events', []):
-                setattr(ev, 'plan_grant_year', plan.get('grant_year'))
-                setattr(ev, 'plan_service_delivery_type_id', plan.get('service_delivery_type_id'))
-                setattr(ev, 'plan_id', plan.get('id'))
-                setattr(ev, 'plan_program', plan.get('program'))
-                events.append(ev)
-    # order newest first
-    events.sort(key=lambda e: (getattr(e, 'date', None) or date.min, getattr(e, 'id', 0)), reverse=True)
+    for sec in sec_qs:
+        ev = sec.oib_service_event
+        ev.plan_grant_year = ev.get_grant_year()
+        ev.plan_service_delivery_type_id = ev.oib_service_delivery_type_id
+        ev.plan_id = sec.oib_plan_id
+        ev.plan_program = sec.program_name
+        ev.show_url = reverse('lynx:oib_service_event_show', args=[ev.id])
+        ev.edit_url = reverse('lynx:oib_service_event_edit', args=[ev.id])
+        ev.delete_url = reverse('lynx:oib_service_event_delete', args=[ev.id])
+        if ev.plan_id:
+            plan_url = plan_url_cache.get(ev.plan_id)
+            if plan_url is None:
+                plan_url = reverse('lynx:oib_plan_show', args=[client.id, program, ev.plan_id])
+                plan_url_cache[ev.plan_id] = plan_url
+            ev.plan_url = plan_url
+        events.append(ev)
 
     return render(request, "lynx/oib/oib_service_events_per_client_per_program.html", {
         "client": client,
@@ -2483,49 +2601,47 @@ def oib_service_events_per_client_per_program(request, contact_id, program):
         "page_title": f"{program} Notes for {client.first_name} {client.last_name}"
     })
 
-def _get_plans(client, birth_date_cache_updated, program_name=None):
-
-    def _create_and_save_program_name(service_event_contact):
-        service_event = service_event_contact.oib_service_event
-        program = service_event.get_program(client)
-        program_name = getattr(program, 'program', program) if program is not None else None
-        service_event_contact.program_name = program_name
-        service_event_contact.save(update_fields=['program_name'])
-        return program_name
+def _get_plans(client, birth_date_cache_updated, program_name=None, defer_notes=False):
+    _sync_client_program_names(client, birth_date_cache_updated)
 
     service_event_contacts = (
         lm.OIBServiceEventContact.objects
         .filter(contact=client)
-        .select_related('oib_service_event', 'oib_plan', 'contact')
+        .select_related(
+            'oib_service_event',
+            'oib_service_event__oib_service_delivery_type',
+            'oib_plan',
+        )
+        .prefetch_related(
+            'oib_service_event__services',
+            ddm.Prefetch(
+                'oib_service_event__instructors',
+                queryset=dca.User.objects.order_by('pk'),
+            ),
+        )
     )
+    if defer_notes:
+        service_event_contacts = service_event_contacts.defer('oib_service_event__note')
     if program_name:
         service_event_contacts = service_event_contacts.filter(program_name__iexact=program_name)
 
     service_events_by_plan = {}
     for sec in service_event_contacts:
         service_event = sec.oib_service_event
-
-        # cache_updated() == True ->  client birth date =/= cached birth date,
-        #                             cache was updated.
-        # cache_updated() == False -> client birth date === cached birth date
-        #
-        # The return value of cache_updated() is necessary here because if there
-        # was a cache miss (i.e. the client birth date changed), then the program
-        # name needs to be re-calculated and saved.
-        if not(birth_date_cache_updated):
-            if (sec.program_name is not None) and (sec.program_name != ''):
-                program_name = sec.program_name
-            else:
-                program_name = _create_and_save_program_name(sec)
-        else:
-            program_name = _create_and_save_program_name(sec)
-
-        key = (sec.oib_plan.oib_plan_name, program_name, sec.oib_plan)
+        sec_program_name = sec.program_name
+        key = (sec.oib_plan.oib_plan_name, sec_program_name, sec.oib_plan)
         service_events_by_plan.setdefault(key, []).append(service_event)
 
     sorted_service_events_by_plan = dict(sorted(service_events_by_plan.items(), reverse=True))
+
+    plan_outcome_keys = {
+        (service_events[0].oib_service_delivery_type_id, service_events[0].get_grant_year())
+        for service_events in sorted_service_events_by_plan.values()
+    }
+    outcomes_by_plan = _get_plan_outcomes_bulk(client.id, plan_outcome_keys) if plan_outcome_keys else {}
+
     plans = []
-    for (plan_name, program_name, oib_plan), service_events in sorted_service_events_by_plan.items():
+    for (plan_name, sec_program_name, oib_plan), service_events in sorted_service_events_by_plan.items():
         # use the first event as representative for names / labels
         first_service_event = service_events[0]
         sdt_name = getattr(first_service_event.oib_service_delivery_type, 'oib_service_delivery_type', '') or ""
@@ -2533,26 +2649,21 @@ def _get_plans(client, birth_date_cache_updated, program_name=None):
         grant_year = first_service_event.get_grant_year()
         service_delivery_type_id = first_service_event.oib_service_delivery_type_id
         service_names = set().union(*(se.collect_service_names() for se in service_events))
-        _otc_id_dict, _outcome_types, otc_tuples = \
-            _get_plan_outcomes(
-                client.id,
-                service_delivery_type_id,
-                grant_year
-            )
+        _otc_id_dict, _outcome_types, otc_tuples = outcomes_by_plan[(service_delivery_type_id, grant_year)]
 
         # For in-home plans, get the first instructor from the service event
         first_instructor_name = None
         if service_delivery_type_id == 1:  # in-home service delivery type
-            instructors = first_service_event.instructors.all()
-            if instructors.exists():
-                first_instructor = instructors.first()
+            instructors = list(first_service_event.instructors.all())
+            if instructors:
+                first_instructor = instructors[0]
                 first_instructor_name = first_instructor.get_full_name() or first_instructor.username
-        
-        ui_plan_name = f"{program_name or ''} {plan_name}"
+
+        ui_plan_name = f"{sec_program_name or ''} {plan_name}"
         # Append instructor to display name for in-home plans
         if service_delivery_type_id == 1 and first_instructor_name:
             ui_plan_name = f"{ui_plan_name} - {first_instructor_name}"
-        
+
         plans.append({
             'id': oib_plan.id,
             'name': ui_plan_name,
@@ -2560,8 +2671,8 @@ def _get_plans(client, birth_date_cache_updated, program_name=None):
             'service_delivery_type_id': service_delivery_type_id,
             'service_delivery_type_name': sdt_name,
             'service_delivery_type': sdt_name,
-            'program': program_name,
-            'program_name': program_name,
+            'program': sec_program_name,
+            'program_name': sec_program_name,
             'outcomes': otc_tuples,
             'service_names': sorted(service_names, key=str.lower),
             'service_events': service_events,
