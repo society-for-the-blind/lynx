@@ -6,6 +6,7 @@
   <h1>{{ program }} notes for {{ client.first_name }} {{ client.last_name }}</h1>
 
   <input type="button" class="btn btn-success" aria-label="Back to Client" onclick="location.href='{% url 'lynx:contact_show' client.id %}';" value="Return to Client" />
+  {% include "lynx/oib/fragments/_add_show_oib_notes.html" with client_id=client.id program_name=program %}
 
   {% if not service_events %}
     <p>No {{ program }} service events found for this client.</p>
